@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crimson eye</title>
+<meta name="claude:search" content="Generative ASCII art of a glowing red human eye on black, drawn live from thousands of text characters. It follows the pointer, blinks when tapped, and turns into a reptile slit pupil that scatters into dust when held. Has palettes, character modes, density and zoom controls. Also: creative coding, dark art, ASCII shader, terminal art.">
+<style>
+:root{color-scheme:dark;--hot:#ff2a1c;--ink:#e9dfda}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#050303;overflow:hidden}
+body{color:var(--ink);font:13px/1.5 ui-monospace,"Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+header{position:fixed;inset:0 0 auto;padding:16px;display:flex;justify-content:space-between;gap:16px;pointer-events:none}
+h1{font:inherit;margin:0}
+header p{margin:0;color:var(--hot)}
+header div+div{text-align:right}
+nav{position:fixed;inset:auto 0 0;padding:0 6px 6px;display:flex;flex-wrap:wrap}
+button{font:inherit;color:var(--ink);background:none;border:0;min-height:44px;padding:0 10px;cursor:pointer;white-space:nowrap}
+button b{font-weight:400;color:var(--hot)}
+@media(hover:hover){button:hover{background:#ffffff1c}}
+button:focus-visible{outline:2px solid var(--hot);outline-offset:-4px}
+dialog{background:#0a0707;color:var(--ink);border:1px solid var(--hot);padding:20px;width:min(400px,calc(100% - 32px))}
+dialog::backdrop{background:#0009}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 20px;margin:0 0 12px}
+dt{color:var(--hot)}dd{margin:0}
+.bare header,.bare nav{visibility:hidden}
+#fail{position:fixed;inset:0;display:grid;place-content:center;padding:32px;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="A red eye made of text characters that follows your pointer"></canvas>
+<header>
+  <div><h1>CRIMSON EYE</h1><p id="state">LOOK IN</p></div>
+  <div><span id="fps">-- FPS</span><p id="pilot">AUTOPILOT</p></div>
+</header>
+<nav aria-label="Controls">
+  <button id="mode">MODE <b></b></button>
+  <button id="palette">PALETTE <b></b></button>
+  <button id="density">DENSITY <b></b></button>
+  <button id="zoom">ZOOM <b></b></button>
+  <button id="pause">PAUSE</button>
+  <button id="help">? HELP</button>
+</nav>
+<dialog id="dlg" aria-label="Help">
+  <dl>
+    <dt>Move / drag</dt><dd>The eye follows you</dd>
+    <dt>Tap</dt><dd>Blink</dd>
+    <dt>Hold</dt><dd>Slit pupil, scatter to dust</dd>
+    <dt>M, P</dt><dd>Next mode, next palette</dd>
+    <dt>[ and ]</dt><dd>Density down, up</dd>
+    <dt>- and +</dt><dd>Zoom out, in</dd>
+    <dt>Space</dt><dd>Pause</dd>
+    <dt>H</dt><dd>Hide or show this text</dd>
+  </dl>
+  <form method="dialog"><button>CLOSE</button></form>
+</dialog>
+<p id="fail" hidden>This piece needs WebGL 2, which this browser doesn't have turned on.</p>
+
+<script>
+{
+const VERT = `#version 300 es
+void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position=vec4(p*2.-1.,0,1); }`;
+
+// Pass 1: one pixel per character cell. rgb = colour, a = which glyph (brightness).
+const FIELD = `#version 300 es
+precision highp float;
+uniform vec2 grid, cell, gaze; uniform float scale, time, open, pupil, slit, dust, glitch;
+uniform vec3 pal[5];
+out vec4 o;
+float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+1.),f.x), f.y); }
+float fbm(vec2 p){ return noise(p)*.55+noise(p*2.1+7.)*.3+noise(p*4.3+3.)*.15; }
+vec3 ramp(float v){ v=clamp(v,0.,1.)*4.; int i=int(min(v,3.)); return mix(pal[i],pal[i+1],v-float(i)); }
+
+// Returns (heat, density): heat picks the palette colour, density picks the glyph.
+vec2 eye(vec2 p, float grain){
+  float x=p.x, base=mix(-.10,.05,(x+1.)*.5), k=max(0.,1.-x*x);
+  float rag=(noise(p*vec2(34.,60.))-.5)*.035;
+  float lower=base-.36*pow(k,.95), upTop=base+.43*pow(k,.72);
+  float upper=mix(lower+.015, upTop, open);
+  vec2 res=vec2(0);
+
+  // brow crease and lashes follow the upper lid
+  float lift=(open-1.)*.10;
+  float by=.60-.34*x*x+lift+(fbm(vec2(x*5.,2.))-.5)*.07;
+  float strand=noise(vec2(x*46.-p.y*40.*(x+.25), p.y*11.));
+  float brow=smoothstep(.062,.0,abs(p.y-by))*smoothstep(.66,.38,abs(x));
+  brow*=smoothstep(.30,.52,noise(vec2(x*6.+3.,p.y*7.)));
+  if(brow*strand>.20) res=vec2(.36,.42+.4*strand);
+
+  if(k>0.){
+    float h=p.y-upper;
+    vec2 fan=normalize(vec2(x*1.15,p.y-lower+.35));
+    float lash=noise(vec2(atan(fan.x,fan.y)*34.,1.5));
+    float len=.10*smoothstep(.72,.2,abs(x))*(.35+lash);
+    if(h>0. && h<len && lash>.44) res=vec2(.42,.75-h*3.);
+    // soft lower rim dissolving downwards
+    float d=lower-p.y;
+    if(d>-.01 && d<.10 && grain>d*9.+.12) res=vec2(.38-d,.62-d*3.);
+  }
+
+  if(p.y<upper+rag*.6 && p.y>lower+rag && k>0.){
+    vec2 q=p-gaze; float r=length(q); vec2 dir=q/max(r,1e-4);
+    float edge=min(upper-p.y, p.y-lower);
+    // white of the eye: hot beside the iris, cooling to red at the corners
+    float ax=abs(x)+(fbm(p*vec2(5.,6.)+2.)-.5)*.30;
+    float hot=smoothstep(.93,.56,ax)*smoothstep(.0,.13,edge);
+    float vein=smoothstep(.07,.0,abs(fbm(p*vec2(5.,11.)+9.)-.5))*smoothstep(.5,.85,abs(x));
+    res=vec2(.46+.50*hot-.16*vein, .60+.36*hot-.15*vein);
+    res.y*=.72+.28*smoothstep(0.,.09,edge);
+
+    float ir=.485+(noise(dir*9.+4.)-.5)*.025;
+    if(r<ir){
+      float fibre=noise(dir*26.+r*2.), gap=noise(dir*15.+r*2.5+3.)*.74+noise(dir*31.-r*5.)*.32;
+      res=vec2(.47+.09*fibre+.10*smoothstep(.34,.25,r), .72+.24*fibre);
+      if(gap>mix(1.0,.60,smoothstep(.30,.42,r))) res=vec2(.2,.04);
+      res.y*=1.-.45*smoothstep(.45,.485,r);
+    } else res.x-=.22*smoothstep(.055,.0,r-ir);
+
+    // pupil: a circle that sharpens into a vertical slit
+    vec2 e=q/vec2(mix(pupil,.062,slit), mix(pupil,.44,slit));
+    float pd=mix(length(e), abs(e.x)+e.y*e.y, slit);
+    if(pd<1.) res=vec2(0);
+    else if(pd<1.+mix(.10,.9,slit)) res=vec2(mix(.52,.74,slit),.95);
+
+    // four-pane window reflection
+    vec2 w=p-gaze*.45-vec2(-.19,.185); w.y-=w.x*.07;
+    if(abs(w.x)<.098&&abs(w.y)<.072) res=(abs(w.x+.012)<.0075||abs(w.y-.012)<.009)?vec2(.6,.6):vec2(.90+.1*grain,1.);
+
+    vec2 a=abs(floor(p*scale/cell)-floor(gaze*scale/cell)); // aiming mark, snapped to cells
+    if(slit<.3&&a.x+a.y<1.5) res=vec2(.68,.6);
+  }
+  return res;
+}
+void main(){
+  vec2 id=floor(gl_FragCoord.xy);
+  vec2 p=(id+.5-grid*.5)*cell/scale; p.y+=.02;
+  float g=hash(id), g2=hash(id+91.7);
+  float row=floor(id.y/2.);
+  p.x+=(hash(vec2(row,floor(time*24.)))-.5)*glitch*step(.45,hash(vec2(row,floor(time*12.)+5.)));
+  // dust: outer cells borrow from nearer the centre, so the edge flies outwards
+  float far=smoothstep(.40,.95,length(p*vec2(.9,1.5)));
+  float amt=dust*far;
+  vec2 s=p/(1.+amt*g*1.25);
+  s+=(vec2(noise(p*5.+time*.7),noise(p*5.-time*.6+40.))-.5)*amt*.28;
+  vec2 v=eye(s,g2);
+  if(g2<amt*.86) v=vec2(0);
+  v.y*=.90+.14*noise(vec2(g*50.,time*2.5+g2*20.));       // shimmer
+  v.y*=1.+.10*sin(p.y*7.-time*2.2);                         // slow scan
+  o=vec4(ramp(v.x)*step(.001,v.y), clamp(v.y,0.,1.));
+}`;
+
+// Pass 2: stamp a glyph from the atlas into every cell.
+const DRAW = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D field, atlas; uniform ivec2 cellPx; uniform int glyphs; uniform bool binary;
+uniform float time; out vec4 o;
+void main(){
+  ivec2 px=ivec2(gl_FragCoord.xy), id=px/cellPx, in_=px-id*cellPx;
+  vec4 f=texelFetch(field,id,0);
+  int i=int(min(f.a*float(glyphs),float(glyphs-1)));
+  if(binary) i=f.a<.12?0:1+int(fract(sin(dot(vec2(id),vec2(12.9,78.2))+floor(time*3.+float(id.x*7%11)*.3))*4375.5)*1.999);
+  float m=texelFetch(atlas,ivec2(i*cellPx.x+in_.x, cellPx.y-1-in_.y),0).r;
+  o=vec4(f.rgb*(m*(.55+.6*f.a)+.10*f.a)+vec3(.018,.010,.010),1);
+}`;
+
+const MODES = [['ASCII',' .:-=+*#%@'],['BINARY',' 01'],['BLOCKS',' ░▒▓█'],['DOTS','dots']];
+const PALETTES = [
+  ['CRIMSON',['#000000','#6e0a06','#ff1e10','#ff8a3a','#fff0b4']],
+  ['VENOM',  ['#000000','#0b4a18','#22d63c','#b6f03c','#fbffd0']],
+  ['FROST',  ['#000000','#0a2f66','#1f8dff','#7fdcff','#ffffff']],
+  ['GOLD',   ['#000000','#5a2c04','#e58a0c','#ffd04a','#fffbe0']],
+  ['BONE',   ['#000000','#3a3836','#a8a29c','#ded8d0','#ffffff']]];
+const DENSITIES=[48,64,92,120,150], ZOOMS=[.7,.85,1,1.25,1.6,2.2];
+
+const $=id=>document.getElementById(id), cv=$('c');
+const S={mode:0,palette:0,density:2,zoom:2,paused:matchMedia('(prefers-reduced-motion:reduce)').matches};
+try{ const old=JSON.parse(localStorage.crimsonEye||'{}'), max={mode:MODES,palette:PALETTES,density:DENSITIES,zoom:ZOOMS};
+  for(const k in max) if(Number.isInteger(old[k])&&max[k][old[k]]) S[k]=old[k]; }catch{}
+
+let gl,field,draw,tex,fbo,atlas,cols,rows,cw,ch,scale,dpr;
+// v = values on screen, easing towards their targets every frame
+const v={open:S.paused?1:0,pupil:.25,slit:0,dust:0,gx:0,gy:0,glitch:S.paused?0:.5};
+let T=0,clock=0,blinkAt=-9,manualUntil=-1,held=false,px=0,py=0,dirty=true;
+
+function program(fs){
+  const p=gl.createProgram();
+  for(const [t,src] of [[gl.VERTEX_SHADER,VERT],[gl.FRAGMENT_SHADER,fs]]){
+    const s=gl.createShader(t); gl.shaderSource(s,src); gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)&&!gl.isContextLost()) throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p,s);
+  }
+  gl.linkProgram(p);
+  return {p,u:new Proxy({},{get:(c,n)=>c[n]??=gl.getUniformLocation(p,n)})};
+}
+function texture(){
+  const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+  for(const [k,x] of [['MIN_FILTER','NEAREST'],['MAG_FILTER','NEAREST'],['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE']])
+    gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_'+k],gl[x]);
+  return t;
+}
+function init(){
+  field=program(FIELD); draw=program(DRAW);
+  gl.bindVertexArray(gl.createVertexArray());
+  tex=texture(); atlas=texture(); fbo=gl.createFramebuffer();
+  layout();
+}
+function layout(){
+  dpr=Math.min(devicePixelRatio||1,3);
+  const w=cv.width=Math.max(1,Math.round(innerWidth*dpr)), h=cv.height=Math.max(1,Math.round(innerHeight*dpr));
+  const fit=Math.min(w*(w<h?.46:.38),h*.72);
+  scale=fit*ZOOMS[S.zoom];
+  cw=Math.max(3,Math.round(fit/DENSITIES[S.density])); ch=Math.round(cw*1.6);
+  cols=Math.ceil(w/cw); rows=Math.ceil(h/ch);
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,cols,rows,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+  glyphs(); dirty=true;
+}
+function glyphs(){
+  const set=MODES[S.mode][1], dots=set==='dots', n=dots?8:set.length;
+  const a=document.createElement('canvas'); a.width=n*cw; a.height=ch;
+  const g=a.getContext('2d'); g.fillStyle='#000'; g.fillRect(0,0,a.width,ch); g.fillStyle='#fff';
+  g.font=`bold ${ch*.98}px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace`; g.textAlign='center'; g.textBaseline='middle';
+  for(let i=0;i<n;i++){
+    g.save(); g.beginPath(); g.rect(i*cw,0,cw,ch); g.clip();
+    if(dots){ g.beginPath(); g.ellipse((i+.5)*cw,ch/2,cw*.52*i/(n-1),ch*.42*i/(n-1),0,0,7); g.fill(); }
+    else if(set[4]==='█'){ g.globalAlpha=i/(n-1); g.fillRect(i*cw,0,cw,ch); }
+    else g.fillText(set[i],(i+.5)*cw,ch*.54);
+    g.restore();
+  }
+  gl.bindTexture(gl.TEXTURE_2D,atlas);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,a);
+  draw.n=n;
+}
+const text=(id,s)=>{ if($(id).textContent!==s) $(id).textContent=s; };
+
+function step(dt){
+  T+=dt;
+  const manual=held||T<manualUntil;
+  if(!manual) clock=(clock+dt)%14;
+  let name,open=1,pupil=.25,slit=0,dust=0,gx=0,gy=0;
+  if(manual){
+    name=held?'MORPHING':'TRACKING'; gx=px; gy=py;
+    pupil=.34-.13*Math.min(1,Math.hypot(px/.17,py/.08));
+    if(held&&T-held>.22) slit=dust=1;
+  }else if(clock<4){
+    name='LOOK IN'; const k=Math.floor(clock/.9); // quick glances, then hold
+    gx=[0,-.13,.13,0,0][k]; gy=[0,.03,-.03,0,0][k];
+  }else if(clock<7){ name='EXPANDED'; pupil=.355+.012*Math.sin(clock*7); }
+  else if(clock<10){ name='MORPHING'; slit=1; dust=clock<9.3?1:.2; gx=.05*Math.sin(clock*2); }
+  else{ name='NORMAL'; pupil=.25+.008*Math.sin(clock*2); if(clock>13.75) blinkAt=Math.max(blinkAt,T-.05); }
+  if(T-blinkAt<.13) open=0;
+  const ease=(k,to,rate)=>v[k]+=(to-v[k])*(1-Math.exp(-dt*rate));
+  ease('open',open,open?9:32); ease('pupil',pupil,5); ease('slit',slit,slit?6:9);
+  ease('dust',dust,dust>v.dust?2.2:5); ease('gx',gx,11); ease('gy',gy,11);
+  ease('glitch',slit&&v.slit<.8?.10:0,5);
+  text('state',name); text('pilot',manual?'MANUAL':'AUTOPILOT');
+}
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+function render(){
+  let u=field.u;
+  gl.useProgram(field.p); gl.bindFramebuffer(gl.FRAMEBUFFER,fbo); gl.viewport(0,0,cols,rows);
+  gl.uniform2f(u.grid,cv.width/cw,cv.height/ch); gl.uniform2f(u.cell,cw,ch); gl.uniform1f(u.scale,scale);
+  gl.uniform2f(u.gaze,v.gx,v.gy); gl.uniform1f(u.time,T%600);
+  for(const k of ['open','pupil','slit','dust','glitch']) gl.uniform1f(u[k],v[k]);
+  gl.uniform3fv(u.pal,PALETTES[S.palette][1].flatMap(hex));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  u=draw.u;
+  gl.useProgram(draw.p); gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,cv.width,cv.height);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,atlas);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.uniform1i(u.field,0); gl.uniform1i(u.atlas,1); gl.uniform2i(u.cellPx,cw,ch);
+  gl.uniform1i(u.glyphs,draw.n); gl.uniform1i(u.binary,MODES[S.mode][0]==='BINARY'?1:0); gl.uniform1f(u.time,T%600);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+let last=0,frames=0,since=0;
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min(.05,(now-last)/1000||0); last=now;
+  if(gl.isContextLost()) return;
+  if(!S.paused) step(dt);
+  if(!S.paused||dirty){ render(); dirty=false; frames++; }
+  if(now-since>500){ text('fps',S.paused?'PAUSED':Math.round(frames*1000/(now-since))+' FPS'); since=now; frames=0; }
+}
+
+function labels(){
+  const put=(id,s)=>$(id).querySelector('b').textContent=s;
+  put('mode',MODES[S.mode][0]); put('palette',PALETTES[S.palette][0]);
+  put('density',DENSITIES[S.density]); put('zoom',ZOOMS[S.zoom].toFixed(2));
+  $('pause').textContent=S.paused?'PLAY':'PAUSE';
+  document.documentElement.style.setProperty('--hot',PALETTES[S.palette][1][2]);
+}
+function change(k,by,list,wrap=true){
+  S[k]=wrap?(S[k]+by+list.length)%list.length:Math.max(0,Math.min(list.length-1,S[k]+by));
+  try{ localStorage.crimsonEye=JSON.stringify(S); }catch{}
+  labels(); layout();
+}
+const pause=()=>{ S.paused=!S.paused; labels(); };
+$('mode').onclick=()=>change('mode',1,MODES);
+$('palette').onclick=()=>change('palette',1,PALETTES);
+$('density').onclick=()=>change('density',1,DENSITIES);
+$('zoom').onclick=()=>change('zoom',1,ZOOMS);
+$('pause').onclick=pause; $('help').onclick=()=>$('dlg').showModal();
+
+function aim(e){
+  const k=dpr/scale;
+  px=Math.max(-1,Math.min(1,(e.clientX-innerWidth/2)*k*.6))*.17;
+  py=Math.max(-1,Math.min(1,(innerHeight/2-e.clientY)*k*.8))*.08;
+  manualUntil=T+2.5;
+}
+let seen='';
+cv.onpointermove=e=>{ // browsers send a stationary mouse event at load; only real movement takes over
+  const at=e.clientX+','+e.clientY, moved=seen&&seen!==at; seen=at;
+  if(moved||e.pointerType!=='mouse') aim(e);
+};
+cv.onpointerdown=e=>{ if(e.button) return; cv.setPointerCapture(e.pointerId); aim(e); held=T||.001; };
+cv.onpointerup=()=>{ if(held&&T-held<.22) blinkAt=T; held=false; manualUntil=T+2.5; };
+cv.onpointercancel=()=>held=false;
+cv.oncontextmenu=e=>e.preventDefault();
+addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||$('dlg').open) return;
+  if(e.key===' '&&e.target.tagName==='BUTTON') return;
+  const act={m:()=>change('mode',1,MODES),p:()=>change('palette',1,PALETTES),
+    '[':()=>change('density',-1,DENSITIES,false),']':()=>change('density',1,DENSITIES,false),
+    '-':()=>change('zoom',-1,ZOOMS,false),'+':()=>change('zoom',1,ZOOMS,false),'=':()=>change('zoom',1,ZOOMS,false),
+    ' ':pause,h:()=>document.body.classList.toggle('bare'),'?':()=>$('dlg').showModal()}[e.key.toLowerCase()];
+  if(act){ e.preventDefault(); act(); }
+});
+
+labels();
+gl=cv.getContext('webgl2',{antialias:false,alpha:false});
+if(!gl) $('fail').hidden=false;
+else{
+  init(); requestAnimationFrame(frame);
+  addEventListener('resize',layout);
+  cv.addEventListener('webglcontextlost',e=>e.preventDefault());
+  cv.addEventListener('webglcontextrestored',init);
+}
+}
+</script>
+</body>
+</html>
